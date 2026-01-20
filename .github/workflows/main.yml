@@ -1,0 +1,61 @@
+name: Free RDP Auto-Loop
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 */6 * * *"  # har 6 ghante auto-run
+
+jobs:
+  rdp-loop:
+    runs-on: windows-latest  # free GitHub runner
+    timeout-minutes: 350     # 6h run limit
+
+    steps:
+      - name: Enable RDP
+        run: |
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" `
+            -Name "fDenyTSConnections" -Value 0 -Force
+
+          netsh advfirewall firewall add rule name="RDP-Free" `
+            dir=in action=allow protocol=TCP localport=3389
+
+          Restart-Service TermService -Force
+
+      - name: Create RDP User (fixed creds)
+        run: |
+          if (-not (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue)) {
+            $pass = "RDP@Free1234"
+            $sec = ConvertTo-SecureString $pass -AsPlainText -Force
+            New-LocalUser -Name "RDP" -Password $sec -AccountNeverExpires
+            Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+            Write-Host "User: RDP"
+            Write-Host "Pass: $pass"
+          } else {
+            Write-Host "RDP user already exists"
+          }
+
+      - name: Install Tailscale
+        run: |
+          Invoke-WebRequest https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi -OutFile ts.msi
+          Start-Process msiexec.exe -ArgumentList "/i ts.msi /quiet /norestart" -Wait
+
+      - name: Connect Tailscale
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up `
+            --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} `
+            --hostname=free-rdp-${{ github.run_number }}
+
+          $ip = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          echo "IP=$ip" >> $env:GITHUB_ENV
+
+      - name: Show RDP Info
+        run: |
+          Write-Host "========================"
+          Write-Host "IP   : $env:IP"
+          Write-Host "User : RDP"
+          Write-Host "Pass : RDP@Free1234"
+          Write-Host "========================"
+
+      - name: Keep Alive
+        run: |
+          for ($i=0; $i -lt 70; $i++) { Start-Sleep 300 }
